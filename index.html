@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rammy V1 — Card Table</title>
+  <style>
+    :root {
+      --felt: #14532d;
+      --felt-dark: #0c331c;
+      --panel: #111827;
+      --card-bg: #ffffff;
+      --text: #f9fafb;
+      --accent: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body {
+      margin: 0; padding: 16px; min-height: 100vh; color: var(--text);
+      background: radial-gradient(circle at top, var(--felt), var(--felt-dark));
+    }
+<div class="status" id="statusText">Click New Round to deal.</div>
+    .topbar, .panel {
+      background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 12px; padding: 14px; margin-bottom: 14px;
+    }
+    .topbar { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; align-items: center; }
+    .controls, .players-row, .center-piles, .hand, .history { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, button {
+      padding: 8px 12px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.2);
+      background: var(--panel); color: var(--text); cursor: pointer; font-weight: 600;
+    }
+    button.primary { background: var(--accent); color: #111; border: none; }
+    button.danger { background: var(--danger); color: #fff; border: none; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .grid { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .player-chip { background: rgba(255,255,255,0.08); padding: 8px 12px; border-radius: 10px; font-size: 14px; }
+    .player-chip.active { outline: 2px solid var(--accent); }
+    .player-chip.dq { opacity: 0.55; border: 1px solid var(--danger); }
+    .card {
+      width: 66px; height: 96px; border-radius: 10px; background: var(--card-bg); color: #111;
+      display: inline-flex; flex-direction: column; justify-content: space-between;
+      padding: 6px; font-weight: 700; box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+      user-select: none; border: 2px solid transparent;
+    }
+    .card.red { color: #dc2626; }
+    .card.wild { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+    .card.selected { transform: translateY(-10px); border-color: #38bdf8; }
+    .card .mid { text-align: center; font-size: 22px; }
+    .card .tag { font-size: 10px; text-align: center; background: var(--accent); color: #111; border-radius: 4px; }
+    .pill { background: rgba(255,255,255,0.12); padding: 3px 8px; border-radius: 999px; font-size: 12px; }
+    .log { max-height: 280px; overflow-y: auto; font-size: 13px; line-height: 1.5; }
+    .status { font-weight: 700; color: #fde68a; margin-bottom: 10px; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div><strong>Rammy V1</strong> — 2 Decks (104 cards) • No Pairs • Ace = 1 or 14</div>
+    <div class="controls">
+      <label>Players:
+        <select id="playerCount">
+          <option value="2">2 Players</option>
+          <option value="3">3 Players</option>
+          <option value="4" selected>4 Players</option>
+        </select>
+      </label>
+      <button class="primary" id="newRoundBtn">New Round</button>
+    </div>
+  </div>
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <div class="status" id="statusText">Click New Round to deal.</div>
+<div id="winnerBanner" style="display:none; padding:10px 14px; border-radius:10px; background:rgba(34,197,94,0.22); border:1px solid #22c55e; color:#dcfce7; font-weight:800; font-size:16px; margin-bottom:10px;"></div>
+        <div class="players-row" id="playersBar"></div>
+      </div>
+      <div class="panel">
+        <div class="center-piles">
+          <div>
+            <div style="font-size:12px;">Draw Pile (<span id="drawCount">0</span>)</div>
+            <button id="drawStockBtn">Draw Stock</button>
+            <button id="reshuffleBtn" style="display:none;">Reshuffle Discard</button>
+            <button id="drawRoundBtn" style="display:none;">Call Draw</button>
+          </div>
+          <div>
+            <div style="font-size:12px;">Discard Top</div>
+            <div id="discardTopSlot"></div>
+            <button id="drawDiscardBtn" style="margin-top:6px;">Take Discard</button>
+          </div>
+          <div>
+            <div style="font-size:12px;">Indicator / Wild</div>
+            <div id="indicatorSlot"></div>
+            <div id="wildLabel" style="font-size:12px; margin-top:4px;"></div>
+          </div>
+          <div>
+            <div style="font-size:12px;">Pot</div>
+            <div id="potText" style="font-size:24px; font-weight:800;">0 chips</div>
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <strong style="font-size:13px;">Discard History</strong>
+          <div class="history" id="discardHistory"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:8px;">
+          <strong>Your Hand (<span id="handCount">0</span> cards)</strong>
+          <div class="controls">
+            <button id="sortRankBtn">Sort Rank</button>
+            <button id="sortSuitBtn">Sort Suit</button>
+            <button id="discardBtn">Discard</button>
+            <button class="danger" id="closeBtn">Close ("Rammy!")</button>
+          </div>
+        </div>
+        <div class="hand" id="handArea"></div>
+      </div>
+    </div>
+    <div class="panel">
+      <strong>Table Log</strong>
+      <div class="log" id="logArea"></div>
+    </div>
+  </div>
+  <script src="rammy-engine.js"></script>
+  <script>
+let game = null, selectedCardId = null;
+    const logMsg = (m) => { game.roundLog.unshift(m); renderLog(); };
+    const activePlayers = () => game.players.filter(p => !p.disqualified);
+    const nextActiveIndex = (from) => {
+      const n = game.players.length;
+      for (let s = 1; s <= n; s++) {
+        const i = (from + s) % n;
+        if (!game.players[i].disqualified) return i;
+      }
+      return -1;
+    };
+    function renderCardEl(card, wildDef, selected = false) {
+      const div = document.createElement('div');
+      const isRed = card.suit === 'H' || card.suit === 'D';
+      const wild = isWild(card, wildDef);
+      div.className = `card ${isRed ? 'red' : ''} ${wild ? 'wild' : ''} ${selected ? 'selected' : ''}`;
+      const lbl = `${RANK_LABELS[card.rank]}${SUIT_SYMBOLS[card.suit]}`;
+      div.innerHTML = `<span>${lbl}</span><span class="mid">${SUIT_SYMBOLS[card.suit]}</span>${wild ? '<span class="tag">WILD</span>' : `<span>${lbl}</span>`}`;
+      return div;
+    }
+    function startNewRound() {
+      const count = Number(document.getElementById('playerCount').value);
+      const prevChips = game ? game.players.map(p => p.chips) : null;
+      const rollover = game && game.phase === 'DRAW_ROUND' ? game.pot : 0;
+      game = createGame(count, 20, 1);
+      if (prevChips && prevChips.length === count) {
+        game.pot = rollover;
+        game.players.forEach((p, i) => { p.chips = prevChips[i] - game.ante; game.pot += game.ante; });
+      }
+      selectedCardId = null;
+      renderAll();
+      maybeBotTurn();
+    }
+    function drawFromStock() {
+      if (!game || game.phase !== 'DRAW' || game.currentTurn !== 0 || !game.drawPile.length) return;
+      game.players[0].hand.push(game.drawPile.pop());
+      game.phase = 'ACTION';
+      logMsg('You drew from stock.');
+      renderAll();
+    }
+    function drawFromDiscard() {
+      if (!game || game.phase !== 'DRAW' || game.currentTurn !== 0 || !game.discardPile.length) return;
+      const card = game.discardPile.pop();
+      game.players[0].hand.push(card);
+      game.phase = 'ACTION';
+      logMsg(`You took ${formatCard(card)} from discard.`);
+      renderAll();
+    }
+    function discardSelected() {
+      if (!game || game.phase !== 'ACTION' || game.currentTurn !== 0 || !selectedCardId) return;
+      const me = game.players[0];
+      const idx = me.hand.findIndex(c => c.id === selectedCardId);
+      if (idx === -1) return;
+      const [card] = me.hand.splice(idx, 1);
+      game.discardPile.push(card);
+      selectedCardId = null;
+      logMsg(`You discarded ${formatCard(card)}.`);
+      advanceTurn();
+    }
+    function closeHand(playerIdx, faceDownCardId) {
+  const p = game.players[playerIdx];
+  const idx = p.hand.findIndex(c => c.id === faceDownCardId);
+  if (idx === -1) return;
+  const [closed] = p.hand.splice(idx, 1);
+  if (isValidRammyHand(p.hand, game.indicatorCard)) {
+    game.phase = 'ROUND_OVER';
+    game.winner = p.id;
+    game.lastPayout = game.pot;
+    game.winReason = 'Valid Rammy';
+    p.chips += game.pot;
+    logMsg(`${p.name} closed with ${formatCard(closed)} — VALID RAMMY! Wins ${game.pot} chips.`);
+    game.pot = 0;
+    renderAll();
+  } else {
+    p.disqualified = true;
+    p.chips -= 1;
+    game.pot += 1;
+    logMsg(`${p.name} FALSE CLOSE! Disqualified (-1 chip to pot).`);
+    const rem = activePlayers();
+    if (rem.length === 1) {
+      rem[0].chips += game.pot;
+      game.phase = 'ROUND_OVER';
+      game.winner = rem[0].id;
+      game.lastPayout = game.pot;
+      game.winReason = 'Opponents disqualified';
+      logMsg(`${rem[0].name} wins ${game.pot} chips by default!`);
+      game.pot = 0;
+      renderAll();
+    } else {
+      advanceTurn();
+    }
+  }
+}
+    function advanceTurn() {
+      if (game.phase === 'ROUND_OVER') return;
+      if (!game.drawPile.length) { game.phase = 'EMPTY_STOCK'; renderAll(); return; }
+      const next = nextActiveIndex(game.currentTurn);
+      if (next === -1) { game.phase = 'ROUND_OVER'; renderAll(); return; }
+      game.currentTurn = next; game.phase = 'DRAW'; selectedCardId = null;
+      renderAll(); maybeBotTurn();
+    }
+    function reshuffleDiscard() {
+      if (!game || game.discardPile.length <= 1) return;
+      const top = game.discardPile.pop();
+      game.drawPile = shuffle(game.discardPile);
+      game.discardPile = [top]; game.phase = 'DRAW';
+      logMsg(`Reshuffled discard (${game.drawPile.length} cards).`);
+      renderAll(); maybeBotTurn();
+    }
+    function callDrawRound() {
+      game.phase = 'DRAW_ROUND';
+      logMsg(`Round drawn. Pot of ${game.pot} rolls over.`);
+      renderAll();
+    }
+    function maybeBotTurn() {
+      if (!game || ['ROUND_OVER','EMPTY_STOCK','DRAW_ROUND'].includes(game.phase)) return;
+      const p = game.players[game.currentTurn];
+      if (p.isHuman || p.disqualified) return;
+      setTimeout(() => {
+        if (!game.drawPile.length) { reshuffleDiscard(); return; }
+        p.hand.push(game.drawPile.pop());
+        for (let i = 0; i < p.hand.length; i++) {
+          const cand = p.hand.filter((_, idx) => idx !== i);
+          if (isValidRammyHand(cand, game.indicatorCard)) { closeHand(p.id, p.hand[i].id); return; }
+        }
+        const dropIdx = Math.max(0, p.hand.findIndex(c => !isWild(c, game.wildDef)));
+        const [dropped] = p.hand.splice(dropIdx, 1);
+        game.discardPile.push(dropped);
+        logMsg(`${p.name} drew & discarded ${formatCard(dropped)}.`);
+        advanceTurn();
+      }, 450);
+    }
+    function renderAll() {
+      if (!game) return;
+      const me = game.players[0];
+      document.getElementById('potText').textContent = `${game.pot} chips`;
+      document.getElementById('drawCount').textContent = game.drawPile.length;
+      document.getElementById('handCount').textContent = me.hand.length;
+      const st = document.getElementById('statusText');
+const banner = document.getElementById('winnerBanner');
+if (game.phase === 'ROUND_OVER' && game.winner !== null) {
+  const w = game.players[game.winner];
+  banner.textContent = `🏆 ${w.name} wins! (${game.lastPayout || 0} chips — ${game.winReason || 'Round win'})`;
+  banner.style.display = 'block';
+} else {
+  banner.style.display = 'none';
+}
+      if (game.phase === 'ROUND_OVER') st.textContent = `Round Over — ${game.players[game.winner]?.name || 'Nobody'} won!`;
+      else if (game.phase === 'EMPTY_STOCK') st.textContent = 'Draw pile empty! Reshuffle or call a draw.';
+      else if (game.phase === 'DRAW_ROUND') st.textContent = 'Round drawn — pot rolls over.';
+      else if (me.disqualified) st.textContent = 'Disqualified for this round.';
+      else if (game.currentTurn === 0) st.textContent = game.phase === 'DRAW' ? 'Your turn: Draw or Take Discard.' : 'Your turn: Select 1 card to Discard or Close.';
+      else st.textContent = `${game.players[game.currentTurn].name}'s turn...`;
+
+      const bar = document.getElementById('playersBar'); bar.innerHTML = '';
+      game.players.forEach((p, i) => {
+        const el = document.createElement('div');
+        el.className = `player-chip ${i === game.currentTurn && game.phase !== 'ROUND_OVER' ? 'active' : ''} ${p.disqualified ? 'dq' : ''}`;
+        el.textContent = `${p.name}: ${p.chips} chips • ${p.hand.length} cards ${p.disqualified ? '(DQ)' : ''}`;
+        bar.appendChild(el);
+      });
+      const ind = document.getElementById('indicatorSlot'); ind.innerHTML = '';
+      ind.appendChild(renderCardEl(game.indicatorCard, game.wildDef));
+      document.getElementById('wildLabel').textContent = `Wild: ${formatCard(game.wildDef)}`;
+
+      const disc = document.getElementById('discardTopSlot'); disc.innerHTML = '';
+      const top = game.discardPile[game.discardPile.length - 1];
+      if (top) disc.appendChild(renderCardEl(top, game.wildDef));
+
+      const hist = document.getElementById('discardHistory'); hist.innerHTML = '';
+      [...game.discardPile].reverse().forEach(c => {
+        const s = document.createElement('span'); s.className = 'pill';
+        s.textContent = formatCard(c) + (isWild(c, game.wildDef) ? ' ★' : '');
+        hist.appendChild(s);
+      });
+      const hand = document.getElementById('handArea'); hand.innerHTML = '';
+      me.hand.forEach(c => {
+        const el = renderCardEl(c, game.wildDef, c.id === selectedCardId);
+        el.onclick = () => { selectedCardId = selectedCardId === c.id ? null : c.id; renderAll(); };
+        hand.appendChild(el);
+      });
+      const myTurn = game.currentTurn === 0 && !me.disqualified && game.phase !== 'ROUND_OVER';
+      document.getElementById('drawStockBtn').disabled = !(myTurn && game.phase === 'DRAW' && game.drawPile.length);
+      document.getElementById('drawDiscardBtn').disabled = !(myTurn && game.phase === 'DRAW' && game.discardPile.length);
+      document.getElementById('discardBtn').disabled = !(myTurn && game.phase === 'ACTION' && selectedCardId !== null);
+      document.getElementById('closeBtn').disabled = !(myTurn && game.phase === 'ACTION' && selectedCardId !== null);
+      const empty = game.phase === 'EMPTY_STOCK';
+      document.getElementById('reshuffleBtn').style.display = empty ? 'inline-block' : 'none';
+      document.getElementById('drawRoundBtn').style.display = empty ? 'inline-block' : 'none';
+      renderLog();
+    }
+    const renderLog = () => {
+      document.getElementById('logArea').innerHTML = game.roundLog.map(l => `<div>• ${l}</div>`).join('');
+    };
+    document.getElementById('newRoundBtn').onclick = startNewRound;
+    document.getElementById('drawStockBtn').onclick = drawFromStock;
+    document.getElementById('drawDiscardBtn').onclick = drawFromDiscard;
+    document.getElementById('discardBtn').onclick = discardSelected;
+    document.getElementById('closeBtn').onclick = () => selectedCardId && closeHand(0, selectedCardId);
+    document.getElementById('reshuffleBtn').onclick = reshuffleDiscard;
+    document.getElementById('drawRoundBtn').onclick = callDrawRound;
+    document.getElementById('sortRankBtn').onclick = () => { game.players[0].hand.sort((a,b) => a.rank - b.rank || a.suit.localeCompare(b.suit)); renderAll(); };
+    document.getElementById('sortSuitBtn').onclick = () => { game.players[0].hand.sort((a,b) => a.suit.localeCompare(b.suit) || a.rank - b.rank); renderAll(); };
+  </script>
+</body>
+</html>
