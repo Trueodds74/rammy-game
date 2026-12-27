@@ -71,6 +71,20 @@
       <button class="primary" id="newRoundBtn">New Round</button>
     </div>
   </div>
+  <details class="panel">
+    <summary style="font-weight:700; cursor:pointer;">How to play</summary>
+    <ul style="line-height:1.5; padding-left:20px; margin-bottom:0;">
+      <li><b>Goal:</b> put all 13 cards into groups of 3 or more, with none left over. No pairs.</li>
+      <li><b>Run:</b> 3 or more cards of one suit in sequence, like 2♥ 3♥ 4♥. Even a straight 13 wins.</li>
+      <li><b>Set:</b> 3 or 4 cards of the same rank, all different suits, like 3♦ 3♠ 3♥.</li>
+      <li><b>Ace:</b> low (A 2 3) or high (Q K A), but not in the middle (K A 2).</li>
+      <li><b>Wild:</b> the next card up from the indicator, same suit. It can stand for any card. In a run, put it in the spot it fills.</li>
+      <li><b>Your turn:</b> draw from the stock or take the top discard, then discard one card.</li>
+      <li><b>Arrange:</b> tap a card, tap Move, then tap its new place. Keep each group together, with runs in order.</li>
+      <li><b>Close:</b> after you draw, tap the one card you don't need, then Close. The game reads your other 13 cards from left to right.</li>
+      <li><b>Win:</b> you take the pot. <b>Wrong cards or wrong arrangement:</b> you are out of the round and pay 1 chip.</li>
+    </ul>
+  </details>
   <div class="grid">
     <div>
       <div class="panel">
@@ -117,6 +131,7 @@
             <button class="danger" id="closeBtn">Close ("Rammy!")</button>
           </div>
         </div>
+        <div style="font-size:13px; margin-top:10px; color:#fde68a;">Arrange your cards before you close. Wrong order loses!</div>
         <div class="hand" id="handArea"></div>
       </div>
     </div>
@@ -138,38 +153,28 @@ let game = null, selectedCardId = null, moving = false;
       }
       return -1;
     };
-    // Splits a winning hand into its groups, biggest first. Same rules as the engine.
-    function findGroups(naturals, wilds) {
-      if (!naturals.length) return wilds.length ? null : [];
-      const [anchor, ...rest] = naturals;
-      for (let k = naturals.length; k >= 1; k--) {
-        for (let w = 0; w <= wilds.length; w++) {
-          if (k + w < 3) continue;
-          for (const combo of getCombinations(rest, k - 1)) {
-            const g = [anchor, ...combo];
-            const run = isValidRun(g, w);
-            if (!run && !isValidSet(g, w)) continue;
-            const others = findGroups(rest.filter(c => !combo.includes(c)), wilds.slice(w));
-            if (others) return [run ? orderRun(g, wilds.slice(0, w)) : [...g, ...wilds.slice(0, w)], ...others];
-          }
-        }
+    // A run counts only if the cards already lie in sequence. A wild fills the spot it sits in.
+    function isOrderedRun(cards) {
+      const known = cards.map((c, i) => ({ c, i })).filter(x => !isWild(x.c, game.wildDef));
+      if (cards.length < 3 || !known.length || known.some(x => x.c.suit !== known[0].c.suit)) return false;
+      const n = cards.length;
+      for (let start = 1; start + n - 1 <= 14; start++) {
+        const fits = v => known.every(x => x.c.rank === v(x.i) || (x.c.rank === 1 && v(x.i) === 14));
+        if (fits(i => start + i) || fits(i => start + n - 1 - i)) return true;
+      }
+      return false;
+    }
+    // Reads the hand left to right, exactly as the player placed it. Returns the groups or null.
+    function readArrangement(cards) {
+      if (!cards.length) return [];
+      for (let k = cards.length; k >= 3; k--) {
+        const g = cards.slice(0, k);
+        const nat = g.filter(c => !isWild(c, game.wildDef));
+        if (!isOrderedRun(g) && !isValidSet(nat, k - nat.length)) continue;
+        const rest = readArrangement(cards.slice(k));
+        if (rest) return [g, ...rest];
       }
       return null;
-    }
-    // Puts a run in order, with wild cards standing in the gaps.
-    function orderRun(cards, wilds) {
-      const spare = [...wilds];
-      const low = canFormConsecutive(cards.map(c => c.rank), wilds.length);
-      const val = c => (!low && c.rank === 1 ? 14 : c.rank);
-      const out = [];
-      [...cards].sort((a, b) => val(a) - val(b)).forEach((c, i, arr) => {
-        if (i) for (let v = val(arr[i - 1]) + 1; v < val(c); v++) out.push(spare.shift());
-        out.push(c);
-      });
-      const last = Math.max(...cards.map(val));
-      let room = 14 - last;
-      while (spare.length) room-- > 0 ? out.push(spare.shift()) : out.unshift(spare.shift());
-      return out;
     }
     function tapCard(id) {
       const hand = game.players[0].hand;
@@ -236,16 +241,15 @@ let game = null, selectedCardId = null, moving = false;
   const idx = p.hand.findIndex(c => c.id === faceDownCardId);
   if (idx === -1) return;
   const [closed] = p.hand.splice(idx, 1);
-  if (isValidRammyHand(p.hand, game.indicatorCard)) {
+  const hasWinningCards = isValidRammyHand(p.hand, game.indicatorCard);
+  const arranged = p.isHuman && p.hand.length === 13 ? readArrangement(p.hand) : null;
+  if (p.isHuman ? arranged : hasWinningCards) {
     game.phase = 'ROUND_OVER';
     game.winner = p.id;
     game.lastPayout = game.pot;
     game.winReason = 'Valid Rammy';
     p.chips += game.pot;
-    if (p.isHuman) {
-      p.groups = findGroups(p.hand.filter(c => !isWild(c, game.wildDef)), p.hand.filter(c => isWild(c, game.wildDef)));
-      if (p.groups) p.groups.sort((a, b) => b.length - a.length);
-    }
+    if (p.isHuman) p.groups = arranged;
     logMsg(`${p.name} closed with ${formatCard(closed)} — VALID RAMMY! Wins ${game.pot} chips.`);
     game.pot = 0;
     renderAll();
@@ -254,6 +258,7 @@ let game = null, selectedCardId = null, moving = false;
     p.chips -= 1;
     game.pot += 1;
     logMsg(`${p.name} FALSE CLOSE! Disqualified (-1 chip to pot).`);
+    if (p.isHuman && hasWinningCards) logMsg('You had winning cards, but they were not arranged correctly.');
     const rem = activePlayers();
     if (rem.length === 1) {
       rem[0].chips += game.pot;
@@ -318,7 +323,7 @@ let game = null, selectedCardId = null, moving = false;
 const banner = document.getElementById('winnerBanner');
 if (game.phase === 'ROUND_OVER' && game.winner !== null) {
   const w = game.players[game.winner];
-  banner.textContent = `🏆 ${w.name} wins! (${game.lastPayout || 0} chips — ${game.winReason || 'Round win'})`;
+  banner.textContent = `🏆 ${w.name} ${w.isHuman ? 'win' : 'wins'}! (${game.lastPayout || 0} chips — ${game.winReason || 'Round win'})`;
   banner.style.display = 'block';
 } else {
   banner.style.display = 'none';
