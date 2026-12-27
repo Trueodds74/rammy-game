@@ -19,7 +19,6 @@
       margin: 0; padding: 16px; min-height: 100vh; color: var(--text);
       background: radial-gradient(circle at top, var(--felt), var(--felt-dark));
     }
-<div class="status" id="statusText">Click New Round to deal.</div>
     .topbar, .panel {
       background: rgba(0,0,0,0.35); border: 1px solid rgba(255,255,255,0.12);
       border-radius: 12px; padding: 14px; margin-bottom: 14px;
@@ -49,6 +48,10 @@
     .card.selected { transform: translateY(-10px); border-color: #38bdf8; }
     .card .mid { text-align: center; font-size: 22px; }
     .card .tag { font-size: 10px; text-align: center; background: var(--accent); color: #111; border-radius: 4px; }
+    .hand { margin-top: 12px; }
+    .hand-group { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; padding-bottom: 10px; border-bottom: 1px dashed rgba(255,255,255,0.3); }
+    .hand-title { width: 100%; font-weight: 800; color: #fde68a; }
+    button.on { background: #38bdf8; color: #111; }
     .pill { background: rgba(255,255,255,0.12); padding: 3px 8px; border-radius: 999px; font-size: 12px; }
     .log { max-height: 280px; overflow-y: auto; font-size: 13px; line-height: 1.5; }
     .status { font-weight: 700; color: #fde68a; margin-bottom: 10px; }
@@ -109,6 +112,7 @@
           <div class="controls">
             <button id="sortRankBtn">Sort Rank</button>
             <button id="sortSuitBtn">Sort Suit</button>
+            <button id="moveBtn">Move</button>
             <button id="discardBtn">Discard</button>
             <button class="danger" id="closeBtn">Close ("Rammy!")</button>
           </div>
@@ -123,7 +127,7 @@
   </div>
   <script src="rammy-engine.js"></script>
   <script>
-let game = null, selectedCardId = null;
+let game = null, selectedCardId = null, moving = false;
     const logMsg = (m) => { game.roundLog.unshift(m); renderLog(); };
     const activePlayers = () => game.players.filter(p => !p.disqualified);
     const nextActiveIndex = (from) => {
@@ -134,6 +138,51 @@ let game = null, selectedCardId = null;
       }
       return -1;
     };
+    // Splits a winning hand into its groups, biggest first. Same rules as the engine.
+    function findGroups(naturals, wilds) {
+      if (!naturals.length) return wilds.length ? null : [];
+      const [anchor, ...rest] = naturals;
+      for (let k = naturals.length; k >= 1; k--) {
+        for (let w = 0; w <= wilds.length; w++) {
+          if (k + w < 3) continue;
+          for (const combo of getCombinations(rest, k - 1)) {
+            const g = [anchor, ...combo];
+            const run = isValidRun(g, w);
+            if (!run && !isValidSet(g, w)) continue;
+            const others = findGroups(rest.filter(c => !combo.includes(c)), wilds.slice(w));
+            if (others) return [run ? orderRun(g, wilds.slice(0, w)) : [...g, ...wilds.slice(0, w)], ...others];
+          }
+        }
+      }
+      return null;
+    }
+    // Puts a run in order, with wild cards standing in the gaps.
+    function orderRun(cards, wilds) {
+      const spare = [...wilds];
+      const low = canFormConsecutive(cards.map(c => c.rank), wilds.length);
+      const val = c => (!low && c.rank === 1 ? 14 : c.rank);
+      const out = [];
+      [...cards].sort((a, b) => val(a) - val(b)).forEach((c, i, arr) => {
+        if (i) for (let v = val(arr[i - 1]) + 1; v < val(c); v++) out.push(spare.shift());
+        out.push(c);
+      });
+      const last = Math.max(...cards.map(val));
+      let room = 14 - last;
+      while (spare.length) room-- > 0 ? out.push(spare.shift()) : out.unshift(spare.shift());
+      return out;
+    }
+    function tapCard(id) {
+      const hand = game.players[0].hand;
+      if (moving && selectedCardId !== null && id !== selectedCardId) {
+        const from = hand.findIndex(c => c.id === selectedCardId);
+        const to = hand.findIndex(c => c.id === id);
+        hand.splice(to, 0, hand.splice(from, 1)[0]);
+        selectedCardId = null; moving = false;
+      } else {
+        selectedCardId = selectedCardId === id ? null : id; moving = false;
+      }
+      renderAll();
+    }
     function renderCardEl(card, wildDef, selected = false) {
       const div = document.createElement('div');
       const isRed = card.suit === 'H' || card.suit === 'D';
@@ -152,7 +201,7 @@ let game = null, selectedCardId = null;
         game.pot = rollover;
         game.players.forEach((p, i) => { p.chips = prevChips[i] - game.ante; game.pot += game.ante; });
       }
-      selectedCardId = null;
+      selectedCardId = null; moving = false;
       renderAll();
       maybeBotTurn();
     }
@@ -178,7 +227,7 @@ let game = null, selectedCardId = null;
       if (idx === -1) return;
       const [card] = me.hand.splice(idx, 1);
       game.discardPile.push(card);
-      selectedCardId = null;
+      selectedCardId = null; moving = false;
       logMsg(`You discarded ${formatCard(card)}.`);
       advanceTurn();
     }
@@ -193,6 +242,10 @@ let game = null, selectedCardId = null;
     game.lastPayout = game.pot;
     game.winReason = 'Valid Rammy';
     p.chips += game.pot;
+    if (p.isHuman) {
+      p.groups = findGroups(p.hand.filter(c => !isWild(c, game.wildDef)), p.hand.filter(c => isWild(c, game.wildDef)));
+      if (p.groups) p.groups.sort((a, b) => b.length - a.length);
+    }
     logMsg(`${p.name} closed with ${formatCard(closed)} — VALID RAMMY! Wins ${game.pot} chips.`);
     game.pot = 0;
     renderAll();
@@ -221,7 +274,7 @@ let game = null, selectedCardId = null;
       if (!game.drawPile.length) { game.phase = 'EMPTY_STOCK'; renderAll(); return; }
       const next = nextActiveIndex(game.currentTurn);
       if (next === -1) { game.phase = 'ROUND_OVER'; renderAll(); return; }
-      game.currentTurn = next; game.phase = 'DRAW'; selectedCardId = null;
+      game.currentTurn = next; game.phase = 'DRAW';
       renderAll(); maybeBotTurn();
     }
     function reshuffleDiscard() {
@@ -299,11 +352,24 @@ if (game.phase === 'ROUND_OVER' && game.winner !== null) {
         hist.appendChild(s);
       });
       const hand = document.getElementById('handArea'); hand.innerHTML = '';
-      me.hand.forEach(c => {
+      if (me.groups) {
+        const t = document.createElement('div'); t.className = 'hand-title';
+        t.textContent = `Your winning hand: ${me.groups.map(g => g.length).join('-')}`;
+        hand.appendChild(t);
+        me.groups.forEach(g => {
+          const row = document.createElement('div'); row.className = 'hand-group';
+          g.forEach(c => row.appendChild(renderCardEl(c, game.wildDef)));
+          hand.appendChild(row);
+        });
+      } else me.hand.forEach(c => {
         const el = renderCardEl(c, game.wildDef, c.id === selectedCardId);
-        el.onclick = () => { selectedCardId = selectedCardId === c.id ? null : c.id; renderAll(); };
+        el.onclick = () => tapCard(c.id);
         hand.appendChild(el);
       });
+      const mv = document.getElementById('moveBtn');
+      mv.disabled = selectedCardId === null || !!me.groups;
+      mv.textContent = moving ? 'Tap new place' : 'Move';
+      mv.className = moving ? 'on' : '';
       const myTurn = game.currentTurn === 0 && !me.disqualified && game.phase !== 'ROUND_OVER';
       document.getElementById('drawStockBtn').disabled = !(myTurn && game.phase === 'DRAW' && game.drawPile.length);
       document.getElementById('drawDiscardBtn').disabled = !(myTurn && game.phase === 'DRAW' && game.discardPile.length);
@@ -321,7 +387,8 @@ if (game.phase === 'ROUND_OVER' && game.winner !== null) {
     document.getElementById('drawStockBtn').onclick = drawFromStock;
     document.getElementById('drawDiscardBtn').onclick = drawFromDiscard;
     document.getElementById('discardBtn').onclick = discardSelected;
-    document.getElementById('closeBtn').onclick = () => selectedCardId && closeHand(0, selectedCardId);
+    document.getElementById('closeBtn').onclick = () => { if (!selectedCardId) return; const id = selectedCardId; selectedCardId = null; moving = false; closeHand(0, id); };
+    document.getElementById('moveBtn').onclick = () => { if (!game || selectedCardId === null) return; moving = !moving; renderAll(); };
     document.getElementById('reshuffleBtn').onclick = reshuffleDiscard;
     document.getElementById('drawRoundBtn').onclick = callDrawRound;
     document.getElementById('sortRankBtn').onclick = () => { game.players[0].hand.sort((a,b) => a.rank - b.rank || a.suit.localeCompare(b.suit)); renderAll(); };
