@@ -67,6 +67,8 @@
           <option value="3">3 Players</option>
           <option value="4" selected>4 Players</option>
         </select>
+        <label for="botLevel">Bots</label>
+        <select id="botLevel"><option value="easy">Easy</option><option value="normal" selected>Normal</option><option value="hard">Hard</option></select>
       </label>
       <button class="primary" id="newRoundBtn">New Round</button>
     </div>
@@ -141,6 +143,7 @@
     </div>
   </div>
   <script src="rammy-engine.js"></script>
+  <script src="rammy-bot.js"></script>
   <script>
 let game = null, selectedCardId = null, moving = false;
     const logMsg = (m) => { game.roundLog.unshift(m); renderLog(); };
@@ -301,15 +304,20 @@ let game = null, selectedCardId = null, moving = false;
       if (p.isHuman || p.disqualified) return;
       setTimeout(() => {
         if (!game.drawPile.length) { reshuffleDiscard(); return; }
-        p.hand.push(game.drawPile.pop());
-        for (let i = 0; i < p.hand.length; i++) {
-          const cand = p.hand.filter((_, idx) => idx !== i);
-          if (isValidRammyHand(cand, game.indicatorCard)) { closeHand(p.id, p.hand[i].id); return; }
+        const level = BOT_LEVELS[document.getElementById('botLevel').value] || BOT_LEVELS.normal;
+        const took = botWantsDiscard(p.hand, game, level);
+        const drawn = took ? game.discardPile.pop() : game.drawPile.pop();
+        p.hand.push(drawn);
+        const move = botChoose(p.hand, game, level);
+        if (move.close) {
+          p.shown = botShowHand(move.read);
+          closeHand(p.id, move.close.id);
+          logMsg(`${p.name}'s hand: ${p.shown}`);
+          return;
         }
-        const dropIdx = Math.max(0, p.hand.findIndex(c => !isWild(c, game.wildDef)));
-        const [dropped] = p.hand.splice(dropIdx, 1);
-        game.discardPile.push(dropped);
-        logMsg(`${p.name} drew & discarded ${formatCard(dropped)}.`);
+        p.hand.splice(p.hand.findIndex(c => c.id === move.drop.id), 1);
+        game.discardPile.push(move.drop);
+        logMsg(`${p.name} ${took ? `took ${formatCard(drawn)} from the discard` : 'drew'} & discarded ${formatCard(move.drop)}.`);
         advanceTurn();
       }, 450);
     }
@@ -323,7 +331,7 @@ let game = null, selectedCardId = null, moving = false;
 const banner = document.getElementById('winnerBanner');
 if (game.phase === 'ROUND_OVER' && game.winner !== null) {
   const w = game.players[game.winner];
-  banner.textContent = `🏆 ${w.name} ${w.isHuman ? 'win' : 'wins'}! (${game.lastPayout || 0} chips — ${game.winReason || 'Round win'})`;
+  banner.textContent = `🏆 ${w.name} ${w.isHuman ? 'win' : 'wins'}! (${game.lastPayout || 0} chips — ${game.winReason || 'Round win'})${w.shown ? ` ${w.shown}` : ''}`;
   banner.style.display = 'block';
 } else {
   banner.style.display = 'none';
@@ -393,6 +401,10 @@ if (game.phase === 'ROUND_OVER' && game.winner !== null) {
     document.getElementById('drawDiscardBtn').onclick = drawFromDiscard;
     document.getElementById('discardBtn').onclick = discardSelected;
     document.getElementById('closeBtn').onclick = () => { if (!selectedCardId) return; const id = selectedCardId; selectedCardId = null; moving = false; closeHand(0, id); };
+    const levelBox = document.getElementById('botLevel');
+    try { levelBox.value = localStorage.getItem('rammy-level') || 'normal'; } catch (e) {}
+    if (!levelBox.value) levelBox.value = 'normal';
+    levelBox.onchange = () => { try { localStorage.setItem('rammy-level', levelBox.value); } catch (e) {} };
     document.getElementById('moveBtn').onclick = () => { if (!game || selectedCardId === null) return; moving = !moving; renderAll(); };
     document.getElementById('reshuffleBtn').onclick = reshuffleDiscard;
     document.getElementById('drawRoundBtn').onclick = callDrawRound;
